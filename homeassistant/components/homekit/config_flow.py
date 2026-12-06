@@ -818,8 +818,17 @@ async def _async_get_supported_devices(hass: HomeAssistant) -> dict[str, str]:
         hass, device_automation.DeviceAutomationType.TRIGGER
     )
     dev_reg = dr.async_get(hass)
+    ent_reg = er.async_get(hass)
     unsorted: dict[str, str] = {}
-    for device_id in results:
+    for device_id, triggers in results.items():
+        if not any(
+            not (
+                (entity_id := trigger.get(CONF_ENTITY_ID))
+                and _exclude_by_entity_registry(ent_reg, entity_id, False, False)
+            )
+            for trigger in triggers
+        ):
+            continue
         entry = dev_reg.async_get(device_id)
         unsorted[device_id] = entry.name or device_id if entry else device_id
     return dict(sorted(unsorted.items(), key=itemgetter(1)))

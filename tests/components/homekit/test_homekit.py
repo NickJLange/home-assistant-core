@@ -1114,6 +1114,168 @@ async def test_homekit_start_with_a_child_device(
     await homekit.async_stop()
 
 
+@pytest.mark.usefixtures("mock_async_zeroconf")
+async def test_homekit_excludes_categorized_and_hidden_entity_triggers(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test categorized and hidden entity triggers are excluded from bridged devices."""
+    entry = MockConfigEntry(
+        domain=DOMAIN, data={CONF_NAME: "mock_name", CONF_PORT: 12345}
+    )
+    assert await async_setup_component(hass, "homeassistant", {})
+    await hass.async_block_till_done()
+
+    device_config_entry = MockConfigEntry(
+        domain="test", data={}, state=ConfigEntryState.LOADED
+    )
+    device_config_entry.add_to_hass(hass)
+    button_device = device_registry.async_get_or_create(
+        config_entry_id=device_config_entry.entry_id,
+        identifiers={("test", "button_device")},
+    )
+    config_only_device = device_registry.async_get_or_create(
+        config_entry_id=device_config_entry.entry_id,
+        identifiers={("test", "config_only_device")},
+    )
+    config_ent = entity_registry.async_get_or_create(
+        "switch",
+        "test",
+        "disable_double_click",
+        device_id=button_device.id,
+        entity_category=EntityCategory.CONFIG,
+    )
+    diag_ent = entity_registry.async_get_or_create(
+        "sensor",
+        "test",
+        "rssi",
+        device_id=button_device.id,
+        entity_category=EntityCategory.DIAGNOSTIC,
+    )
+    hidden_ent = entity_registry.async_get_or_create(
+        "light",
+        "test",
+        "hidden_indicator",
+        device_id=button_device.id,
+        hidden_by=er.RegistryEntryHider.USER,
+    )
+    only_config_ent = entity_registry.async_get_or_create(
+        "switch",
+        "test",
+        "led_mode",
+        device_id=config_only_device.id,
+        entity_category=EntityCategory.CONFIG,
+    )
+    hass.config.components.add("test")
+
+    trigger_schema = DEVICE_TRIGGER_BASE_SCHEMA.extend(
+        {
+            probatio.Required("type"): str,
+            probatio.Optional("entity_id"): str,
+        }
+    )
+
+    async def async_get_triggers(
+        hass: HomeAssistant, device_id: str
+    ) -> list[dict[str, Any]]:
+        if device_id == config_only_device.id:
+            return [
+                {
+                    "platform": "device",
+                    "domain": "test",
+                    "device_id": device_id,
+                    "type": "turned_on",
+                    "entity_id": only_config_ent.id,
+                }
+            ]
+        return [
+            {
+                "platform": "device",
+                "domain": "test",
+                "device_id": device_id,
+                "type": "pressed",
+            },
+            {
+                "platform": "device",
+                "domain": "test",
+                "device_id": device_id,
+                "type": "turned_on",
+                "entity_id": config_ent.id,
+            },
+            {
+                "platform": "device",
+                "domain": "test",
+                "device_id": device_id,
+                "type": "changed_states",
+                "entity_id": diag_ent.entity_id,
+            },
+            {
+                "platform": "device",
+                "domain": "test",
+                "device_id": device_id,
+                "type": "turned_off",
+                "entity_id": hidden_ent.id,
+            },
+        ]
+
+    async def async_attach_trigger(
+        hass: HomeAssistant,
+        config: ConfigType,
+        action: TriggerActionType,
+        trigger_info: TriggerInfo,
+    ) -> CALLBACK_TYPE:
+        return await event_trigger.async_attach_trigger(
+            hass,
+            event_trigger.TRIGGER_SCHEMA(
+                {"platform": "event", "event_type": "test_event"}
+            ),
+            action,
+            trigger_info,
+            platform_type="device",
+        )
+
+    mock_platform(
+        hass,
+        "test.device_trigger",
+        Mock(
+            TRIGGER_SCHEMA=trigger_schema,
+            async_get_triggers=async_get_triggers,
+            async_attach_trigger=async_attach_trigger,
+            spec=["TRIGGER_SCHEMA", "async_get_triggers", "async_attach_trigger"],
+        ),
+    )
+
+    await async_init_entry(hass, entry)
+    homekit = _mock_homekit(
+        hass,
+        entry,
+        HOMEKIT_MODE_BRIDGE,
+        None,
+        devices=[button_device.id, config_only_device.id],
+    )
+
+    with (
+        patch(f"{PATH_HOMEKIT}.get_accessory", side_effect=Exception),
+        patch(f"{PATH_HOMEKIT}.async_show_setup_message"),
+    ):
+        await homekit.async_start()
+        await hass.async_block_till_done()
+
+    accessories = list(homekit.driver.accessory.accessories.values())
+    assert len(accessories) == 1
+    accessory = accessories[0]
+    assert isinstance(accessory, DeviceTriggerAccessory)
+    assert accessory.device_id == button_device.id
+    assert [
+        service.get_characteristic(CHAR_CONFIGURED_NAME).value
+        for service in accessory.services
+        if service.display_name == SERV_STATELESS_PROGRAMMABLE_SWITCH
+    ] == ["Pressed"]
+
+    await homekit.async_stop()
+
+
 async def test_homekit_stop(hass: HomeAssistant) -> None:
     """Test HomeKit stop method."""
     entry = await async_init_integration(hass)

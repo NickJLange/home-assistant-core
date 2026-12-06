@@ -40,6 +40,7 @@ from homeassistant.const import (
     ATTR_BATTERY_CHARGING,
     ATTR_BATTERY_LEVEL,
     CONF_DEVICES,
+    CONF_ENTITY_ID,
     CONF_IP_ADDRESS,
     CONF_NAME,
     CONF_PORT,
@@ -885,6 +886,7 @@ class HomeKit:
             else:
                 # A main or composite device is a valid HomeKit accessory
                 valid_device_ids.append(device_id)
+        ent_reg = er.async_get(self.hass)
         for device_id, device_triggers in (
             await device_automation.async_get_device_automations(
                 self.hass,
@@ -896,6 +898,14 @@ class HomeKit:
             assert device is not None
             valid_device_triggers: list[dict[str, Any]] = []
             for trigger in device_triggers:
+                if (
+                    (entity_id_or_uuid := trigger.get(CONF_ENTITY_ID))
+                    and (entry := ent_reg.async_get(entity_id_or_uuid))
+                    and (
+                        entry.entity_category is not None or entry.hidden_by is not None
+                    )
+                ):
+                    continue
                 try:
                     validated_trigger = await async_validate_trigger_config(
                         self.hass, trigger
@@ -912,7 +922,8 @@ class HomeKit:
                     )
                     continue
                 valid_device_triggers.append(validated_trigger)
-            await self.add_bridge_triggers_accessory(device, valid_device_triggers)
+            if valid_device_triggers:
+                await self.add_bridge_triggers_accessory(device, valid_device_triggers)
 
     async def _async_create_accessories(self) -> bool:
         """Create the accessories."""

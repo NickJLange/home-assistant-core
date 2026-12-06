@@ -18,7 +18,7 @@ from homeassistant.config_entries import SOURCE_IGNORE, SOURCE_IMPORT, ConfigFlo
 from homeassistant.const import CONF_NAME, CONF_PORT, EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.entityfilter import CONF_INCLUDE_DOMAINS
 from homeassistant.setup import async_setup_component
 
@@ -1947,3 +1947,85 @@ async def test_options_flow_climate_step_with_whole_domain_included(
         "entity_config": {"climate.new": {"type": "heater_cooler"}},
     }
     await hass.config_entries.async_unload(config_entry.entry_id)
+
+
+@patch(f"{PATH_HOMEKIT}.async_port_is_available", return_value=True)
+@pytest.mark.usefixtures("mock_async_zeroconf")
+async def test_options_flow_devices_excludes_categorized_only_devices(
+    port_mock: MagicMock,
+    hass: HomeAssistant,
+    demo_cleanup: None,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Test devices with only categorized or hidden entity triggers are not offered."""
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_NAME: "mock_name", CONF_PORT: 12345},
+        options={
+            "filter": {
+                "include_domains": ["light"],
+            },
+        },
+    )
+    config_entry.add_to_hass(hass)
+
+    demo_config_entry = MockConfigEntry(domain="domain")
+    demo_config_entry.add_to_hass(hass)
+
+    with patch("homeassistant.components.homekit.HomeKit") as mock_homekit:
+        mock_homekit.return_value = homekit = Mock(bridge=None, driver=None)
+        type(homekit).async_start = AsyncMock()
+        type(homekit).async_stop = AsyncMock()
+        assert await async_setup_component(hass, "homeassistant", {})
+        assert await async_setup_component(hass, "demo", {"demo": {}})
+        assert await async_setup_component(hass, DOMAIN, {"homekit": {}})
+        await hass.async_block_till_done()
+
+        visible_entry = entity_registry.async_get("light.ceiling_lights")
+        assert visible_entry is not None
+        assert visible_entry.device_id is not None
+
+        config_only_device = device_registry.async_get_or_create(
+            config_entry_id=demo_config_entry.entry_id,
+            identifiers={("demo", "config_only")},
+            name="Config Only Device",
+        )
+        entity_registry.async_get_or_create(
+            "switch",
+            "demo",
+            "config_switch",
+            device_id=config_only_device.id,
+            entity_category=EntityCategory.CONFIG,
+        )
+
+        hidden_only_device = device_registry.async_get_or_create(
+            config_entry_id=demo_config_entry.entry_id,
+            identifiers={("demo", "hidden_only")},
+            name="Hidden Only Device",
+        )
+        entity_registry.async_get_or_create(
+            "light",
+            "demo",
+            "hidden_light",
+            device_id=hidden_only_device.id,
+            hidden_by=er.RegistryEntryHider.USER,
+        )
+
+        result = await hass.config_entries.options.async_init(config_entry.entry_id)
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"],
+            user_input={
+                "domains": ["light"],
+                "include_exclude_mode": "include",
+            },
+        )
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"],
+            user_input={"entities": ["light.ceiling_lights"]},
+        )
+        assert result["step_id"] == "bridged_device_triggers"
+        offered_devices = next(iter(result["data_schema"].schema.values())).options
+        assert visible_entry.device_id in offered_devices
+        assert config_only_device.id not in offered_devices
+        assert hidden_only_device.id not in offered_devices
