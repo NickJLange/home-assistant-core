@@ -97,6 +97,7 @@ from .const import (
     BRIDGE_NAME,
     BRIDGE_SERIAL_NUMBER,
     CONF_ADVERTISE_IP,
+    CONF_CONSOLIDATE_TRIGGERS,
     CONF_ENTITY_CONFIG,
     CONF_EXCLUDE_ACCESSORY_MODE,
     CONF_FILTER,
@@ -109,6 +110,7 @@ from .const import (
     CONF_LINKED_PM25_SENSOR,
     CONF_LINKED_TEMPERATURE_SENSOR,
     CONFIG_OPTIONS,
+    DEFAULT_CONSOLIDATE_TRIGGERS,
     DEFAULT_EXCLUDE_ACCESSORY_MODE,
     DEFAULT_HOMEKIT_MODE,
     DEFAULT_PORT,
@@ -197,6 +199,9 @@ BRIDGE_SCHEMA = probatio.All(
             probatio.Optional(CONF_FILTER, default={}): BASE_FILTER_SCHEMA,
             probatio.Optional(CONF_ENTITY_CONFIG, default={}): validate_entity_config,
             probatio.Optional(CONF_DEVICES): probatio.EnsureList(),
+            probatio.Optional(
+                CONF_CONSOLIDATE_TRIGGERS, default=DEFAULT_CONSOLIDATE_TRIGGERS
+            ): cv.boolean,
         },
         extra=probatio.ALLOW_EXTRA,
     ),
@@ -261,6 +266,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomeKitConfigEntry) -> N
     entity_config: dict[str, Any] = options.get(CONF_ENTITY_CONFIG, {}).copy()
     entity_filter: EntityFilter = FILTER_SCHEMA(options.get(CONF_FILTER, {}))
     devices: list[str] = options.get(CONF_DEVICES, [])
+    consolidate_triggers: bool = options.get(
+        CONF_CONSOLIDATE_TRIGGERS, DEFAULT_CONSOLIDATE_TRIGGERS
+    )
 
     homekit = HomeKit(
         hass,
@@ -275,6 +283,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomeKitConfigEntry) -> N
         entry.entry_id,
         entry.title,
         devices=devices,
+        consolidate_triggers=consolidate_triggers,
     )
 
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
@@ -362,6 +371,7 @@ class HomeKit:
         entry_id: str,
         entry_title: str,
         devices: list[str] | None = None,
+        consolidate_triggers: bool = DEFAULT_CONSOLIDATE_TRIGGERS,
     ) -> None:
         """Initialize a HomeKit object."""
         self.hass = hass
@@ -378,6 +388,7 @@ class HomeKit:
         self._entry_title = entry_title
         self._homekit_mode = homekit_mode
         self._devices = devices or []
+        self._consolidate_triggers = consolidate_triggers
         self.aid_storage: AccessoryAidStorage | None = None
         self.iid_storage: AccessoryIIDStorage | None = None
         self.status = STATUS_READY
@@ -631,6 +642,7 @@ class HomeKit:
             config,
             device_id=device.id,
             device_triggers=device_triggers,
+            consolidate_triggers=self._consolidate_triggers,
         )
         await trigger_accessory.async_attach()
         self.bridge.add_accessory(trigger_accessory)

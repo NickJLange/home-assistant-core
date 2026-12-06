@@ -35,7 +35,11 @@
       },
       "bridged_device_triggers": {
         "data": {
+          "consolidate_triggers": "Consolidate button press triggers",
           "devices": "Devices (Triggers)"
+        },
+        "data_description": {
+          "consolidate_triggers": "Combine single, double, and long press triggers for each button into a single programmable switch instead of exposing each trigger separately. Changing this option keeps the accessory room and name, but existing HomeKit scenes or automations for bridged buttons will need to be recreated."
         },
         "description": "Programmable switches are created for each selected device. When a device trigger fires, HomeKit can be configured to run an automation or scene.",
         "title": "Bridged device triggers"

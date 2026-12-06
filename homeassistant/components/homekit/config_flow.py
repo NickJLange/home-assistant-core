@@ -46,6 +46,7 @@ from .const import (
     CAMERA_MODE_STANDARD,
     CAMERA_MODES,
     CONF_CAMERA_MODE,
+    CONF_CONSOLIDATE_TRIGGERS,
     CONF_ENTITY_CONFIG,
     CONF_EXCLUDE_ACCESSORY_MODE,
     CONF_FILTER,
@@ -53,6 +54,7 @@ from .const import (
     CONF_SUPPORT_AUDIO,
     CONF_VIDEO_CODEC,
     DEFAULT_CONFIG_FLOW_PORT,
+    DEFAULT_CONSOLIDATE_TRIGGERS,
     DEFAULT_HOMEKIT_MODE,
     DOMAIN,
     HOMEKIT_MODE_ACCESSORY,
@@ -519,6 +521,8 @@ class OptionsFlowHandler(OptionsFlow):
                 hk_options.update(user_input)
                 if bridge_mode:
                     hk_options[CONF_DEVICES] = user_input[CONF_DEVICES]
+                if not hk_options.get(CONF_CONSOLIDATE_TRIGGERS):
+                    hk_options.pop(CONF_CONSOLIDATE_TRIGGERS, None)
 
             hk_options.pop(CONF_DOMAINS, None)
             hk_options.pop(CONF_ENTITIES, None)
@@ -538,7 +542,13 @@ class OptionsFlowHandler(OptionsFlow):
                 {
                     probatio.Optional(CONF_DEVICES, default=devices): cv.multi_select(
                         all_supported_devices
-                    )
+                    ),
+                    probatio.Optional(
+                        CONF_CONSOLIDATE_TRIGGERS,
+                        default=self.hk_options.get(
+                            CONF_CONSOLIDATE_TRIGGERS, DEFAULT_CONSOLIDATE_TRIGGERS
+                        ),
+                    ): selector.BooleanSelector(),
                 }
             ),
         )

@@ -1947,3 +1947,69 @@ async def test_options_flow_climate_step_with_whole_domain_included(
         "entity_config": {"climate.new": {"type": "heater_cooler"}},
     }
     await hass.config_entries.async_unload(config_entry.entry_id)
+
+
+@patch(f"{PATH_HOMEKIT}.async_port_is_available", return_value=True)
+@pytest.mark.usefixtures("mock_async_zeroconf")
+async def test_options_flow_consolidate_triggers_toggle(
+    port_mock: MagicMock,
+    hass: HomeAssistant,
+    demo_cleanup: None,
+) -> None:
+    """Test opting in and back out of consolidate_triggers on bridged_device_triggers."""
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={CONF_NAME: "mock_name", CONF_PORT: 12345},
+        options={"filter": {"include_domains": ["light"]}},
+    )
+    config_entry.add_to_hass(hass)
+
+    with patch("homeassistant.components.homekit.HomeKit") as mock_homekit:
+        mock_homekit.return_value = homekit = Mock(bridge=None, driver=None)
+        type(homekit).async_start = AsyncMock()
+        type(homekit).async_stop = AsyncMock()
+        assert await async_setup_component(hass, "homeassistant", {})
+        assert await async_setup_component(hass, DOMAIN, {"homekit": {}})
+        await hass.async_block_till_done()
+
+        # Enable consolidate_triggers
+        result = await hass.config_entries.options.async_init(config_entry.entry_id)
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"],
+            user_input={
+                "domains": ["light"],
+                "include_exclude_mode": "exclude",
+            },
+        )
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"],
+            user_input={"entities": []},
+        )
+        assert result["step_id"] == "bridged_device_triggers"
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"],
+            user_input={"devices": [], "consolidate_triggers": True},
+        )
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+        assert config_entry.options["consolidate_triggers"] is True
+
+        # Disable consolidate_triggers -> key is removed to match default options
+        result = await hass.config_entries.options.async_init(config_entry.entry_id)
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"],
+            user_input={
+                "domains": ["light"],
+                "include_exclude_mode": "exclude",
+            },
+        )
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"],
+            user_input={"entities": []},
+        )
+        assert result["step_id"] == "bridged_device_triggers"
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"],
+            user_input={"devices": [], "consolidate_triggers": False},
+        )
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+        assert "consolidate_triggers" not in config_entry.options
